@@ -3,21 +3,21 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>РК 2 · Молекулярная биология и генетика — Симулятор рубежки с ИИ</title>
-  <meta name="description" content="Симулятор рубежного контроля №2 по молекулярной биологии и медицинской генетике: 2 устных вопроса с проверкой ИИ и схемами для доски + генетическая задача, родословные и кариограммы." />
+  <title>Молекулярка РК 2 — Симулятор рубежки, схемы и задачи с ИИ</title>
+  <meta name="description" content="Симулятор рубежного контроля №2 по молекулярной биологии и медицинской генетике: 2 устных вопроса с подробным разбором ИИ и схемами для доски + 25 задач, родословных и кариограмм." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
   <header class="site-header">
     <div class="container header-inner">
       <div class="brand">
-        <div class="brand-mark" aria-hidden="true">DNA</div>
+        <div class="brand-mark" aria-hidden="true">РК2</div>
         <div>
-          <div class="brand-title">РК 2 · Молекулярная биология</div>
-          <div class="brand-sub">Медицина и МПФ · 2026 · Устный экзамен и задачи</div>
+          <div class="brand-title">Молекулярка РК 2</div>
+          <div class="brand-sub">27 вопросов · 25 задач · Медицина и МПФ</div>
         </div>
       </div>
 
@@ -27,9 +27,12 @@
         <button class="nav-btn" data-tab="problems" id="tab-problems">Банк задач</button>
       </nav>
 
-      <div class="ai-status" id="ai-status" title="Статус серверного ИИ">
-        <span class="status-dot"></span>
-        <span class="status-text">Проверка ИИ...</span>
+      <div class="header-actions">
+        <div class="ai-status" id="ai-status" title="Статус серверного ИИ">
+          <span class="status-dot"></span>
+          <span class="status-text">ИИ...</span>
+        </div>
+        <button class="theme-btn" id="theme-toggle" type="button" title="Переключить светлую/тёмную тему" aria-label="Переключить тему">🌙</button>
       </div>
     </div>
   </header>
@@ -37,20 +40,41 @@
   <main class="container main-content">
     <!-- TAB 1: EXAM SIMULATOR -->
     <section class="tab-panel active" id="panel-exam">
-      <div class="hero-strip">
+      <div class="hero-banner">
         <div class="hero-copy">
-          <h1>Симулятор рубежного контроля №2</h1>
+          <div class="hero-tag">🧬 Подготовка к РК 2 · Молекулярная биология и генетика</div>
+          <h1>Устный экзамен, схемы и задачи в одном месте</h1>
           <p>
-            Формат реального экзамена: <strong>2 устных вопроса</strong> (по 35 баллов) и <strong>1 генетическая задача</strong> (30 баллов).
-            Отвечай голосом или текстом — ИИ проверит ответ, поправит неточности, выставит баллы и покажет схему для доски.
+            Формат реальной рубежки: <strong>2 устных вопроса</strong> (по 35 баллов) и <strong>1 генетическая задача</strong> (30 баллов).
+            Отвечай голосом или текстом — ИИ даст подробный разбор, поправит ошибки, выставит баллы и покажет схему для доски.
           </p>
         </div>
-        <div class="exam-controls">
-          <div class="score-pill" id="ticket-score-pill">
-            <span class="score-label">Балл за билет</span>
-            <span class="score-value"><span id="total-score">0</span> / 100</span>
-          </div>
-          <button class="btn btn-primary" id="btn-new-ticket">Вытянуть новый билет</button>
+        <div class="hero-buttons">
+          <button class="btn btn-white" id="btn-new-ticket">🎲 Вытянуть новый билет</button>
+          <button class="btn btn-glass" id="btn-go-schemes">📐 Все 27 схем</button>
+        </div>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-card">
+          <div class="stat-label">Вопросов пройдено</div>
+          <div class="stat-value"><span id="stat-questions">0</span><span class="stat-total">/27</span></div>
+          <div class="stat-bar"><div class="stat-bar-fill" id="bar-questions" style="width:0%"></div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Задач решено</div>
+          <div class="stat-value"><span id="stat-problems">0</span><span class="stat-total">/25</span></div>
+          <div class="stat-bar"><div class="stat-bar-fill teal" id="bar-problems" style="width:0%"></div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Текущий билет</div>
+          <div class="stat-value"><span id="total-score">0</span><span class="stat-total">/100</span></div>
+          <div class="stat-bar"><div class="stat-bar-fill" id="bar-ticket" style="width:0%"></div></div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-label">Средний результат</div>
+          <div class="stat-value" id="stat-avg">—</div>
+          <div class="stat-sub" id="stat-attempts">0 проверенных ответов</div>
         </div>
       </div>
 
@@ -59,19 +83,14 @@
         <div class="ticket-options">
           <label class="toggle-label">
             <input type="checkbox" id="chk-include-images" checked />
-            <span>Включать задачи с картинками (родословные и кариограммы)</span>
+            <span>Включать родословные и кариограммы</span>
           </label>
-          <button class="btn btn-ghost btn-sm" id="btn-swap-variant">Заменить задачу на ИИ-вариацию</button>
+          <button class="btn btn-secondary btn-sm" id="btn-swap-variant">✨ Заменить задачу на ИИ-вариацию</button>
         </div>
       </div>
 
-      <div class="exam-stack" id="exam-stack">
-        <!-- Populated dynamically: Question 1, Question 2, Genetics Problem -->
-      </div>
-
-      <div class="summary-card hidden" id="exam-summary">
-        <!-- Populated when ticket parts are evaluated -->
-      </div>
+      <div class="exam-stack" id="exam-stack"></div>
+      <div class="summary-card hidden" id="exam-summary"></div>
     </section>
 
     <!-- TAB 2: ALL 27 QUESTIONS & SCHEMES -->
@@ -79,10 +98,10 @@
       <div class="section-header">
         <div>
           <h2>Все 27 вопросов РК 2 со схемами для доски</h2>
-          <p>Готовые визуальные схемы, ключевые тезисы для запоминания и тренировка любого вопроса с ИИ.</p>
+          <p>Готовые визуальные схемы, тезисы, генерация подробного конспекта от ИИ и тренировка ответа по любому вопросу.</p>
         </div>
         <div class="search-wrap">
-          <input type="search" id="question-search" class="input-field" placeholder="Поиск по теме, синдрому или термину..." />
+          <input type="search" id="question-search" class="input-field" placeholder="Поиск по теме, синдрому или гену..." />
         </div>
       </div>
 
@@ -95,7 +114,7 @@
       <div class="section-header">
         <div>
           <h2>Банк генетических задач, родословных и кариограмм</h2>
-          <p>Все 25 задач из прикреплённых материалов (включая переведённый Mutation WA) + генерация новых похожих задач через ИИ.</p>
+          <p>Все 25 задач из прикреплённых файлов (включая переведённый Mutation WA) + генерация похожих задач через ИИ.</p>
         </div>
       </div>
 
@@ -106,12 +125,11 @@
 
   <footer class="site-footer">
     <div class="container footer-inner">
-      <span>Подготовка к РК 2 · Молекулярная биология и медицинская генетика (Медицина и МПФ, 2026)</span>
-      <span>Проверка ответов и генерация вариаций: Cloudflare Workers AI</span>
+      <span>Подготовка к РК 2 · Молекулярная биология и медицинская генетика (2026)</span>
+      <span>Проверка ответов, подробные конспекты и вариации: Cloudflare Workers AI</span>
     </div>
   </footer>
 
-  <!-- Zoom modal for SVG schemes & pedigree/karyogram images -->
   <div class="modal-backdrop hidden" id="zoom-modal" role="dialog" aria-modal="true" aria-label="Просмотр изображения">
     <div class="modal-content">
       <button class="modal-close" id="modal-close" aria-label="Закрыть">✕</button>

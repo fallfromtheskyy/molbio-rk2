@@ -102,7 +102,12 @@ const server = http.createServer(async (req, res) => {
     }
     if (url.pathname === '/api/explain') {
       return res.end(JSON.stringify({
-        answer: `Отличный вопрос по теме «${body.contextTitle}»! В развёрнутой версии на Cloudflare Workers здесь отвечает Llama 3.3 70B. А пока ориентируйся на ключевые тезисы и схему на доске: ${body.contextText?.slice(0, 260) || ''}`
+        answer: `Подробный разбор по теме «${body.contextTitle}»:\n\nВ развёрнутой версии на Cloudflare Workers здесь отвечает Llama 3.3 70B с развёрнутыми примерами и мнемоникой.\n\nОпорный контекст:\n${body.contextText || ''}`
+      }));
+    }
+    if (url.pathname === '/api/deep-notes') {
+      return res.end(JSON.stringify({
+        notes: `📌 Полный конспект по вопросу:\n${body.question}\n\n🧬 Основные положения:\n${(body.keyPoints || []).map((p, i) => `${i + 1}. ${p}`).join('\n\n')}\n\n✏️ Что нарисовать на доске:\n${body.boardTip || ''}`
       }));
     }
     if (url.pathname === '/api/generate-variant') {

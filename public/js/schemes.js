@@ -1,18 +1,18 @@
 // Чёткие, запоминающиеся SVG-схемы для доски ко ВСЕМ 27 вопросам РК 2
-// Цветовая палитра атласа: teal #0F5C5C, crimson #B83B3B, ink #1C242B, warm #F4EFE6, muted #5A6670
+// Цветовая палитра: indigo #4338CA, teal #0D9488, rose #DC2626, slate #111827, soft #F8FAFC
 
 const C = {
-  teal: '#0F5C5C',
-  tealBg: '#E6F2F1',
-  crimson: '#B83B3B',
-  crimsonBg: '#FBEAEA',
-  amber: '#9A631A',
-  amberBg: '#FDF3E3',
-  slate: '#1C242B',
-  muted: '#5A6670',
-  line: '#CBD5D6',
+  teal: '#4338CA',
+  tealBg: '#EEF2FF',
+  crimson: '#DC2626',
+  crimsonBg: '#FEF2F2',
+  amber: '#D97706',
+  amberBg: '#FFFBEB',
+  slate: '#111827',
+  muted: '#475569',
+  line: '#CBD5E1',
   card: '#FFFFFF',
-  paper: '#FAF8F4'
+  paper: '#F8FAFC'
 };
 
 function svgWrap(title, body, height = 310) {
@@ -25,8 +25,8 @@ function svgWrap(title, body, height = 310) {
         <path d="M 0 1 L 10 5 L 0 9 z" fill="${C.crimson}" />
       </marker>
     </defs>
-    <rect x="1" y="1" width="758" height="${height - 2}" rx="12" fill="${C.paper}" stroke="${C.line}" stroke-width="1.2"/>
-    <text x="24" y="30" font-family="IBM Plex Sans, sans-serif" font-size="13" font-weight="700" fill="${C.teal}" letter-spacing="0.04em">${title.toUpperCase()}</text>
+    <rect x="1" y="1" width="758" height="${height - 2}" rx="14" fill="${C.paper}" stroke="${C.line}" stroke-width="1.2"/>
+    <text x="24" y="30" font-family="Manrope, sans-serif" font-size="13" font-weight="800" fill="${C.teal}" letter-spacing="0.03em">${title.toUpperCase()}</text>
     <line x1="24" y1="40" x2="736" y2="40" stroke="${C.line}" stroke-width="1"/>
     ${body}
   </svg>`;
@@ -37,11 +37,11 @@ function box(x, y, w, h, title, lines = [], opts = {}) {
   const stroke = opts.stroke || C.teal;
   const titleColor = opts.titleColor || C.slate;
   const lineHtml = lines.map((l, i) =>
-    `<text x="${x + 12}" y="${y + 40 + i * 16}" font-family="IBM Plex Sans, sans-serif" font-size="12" fill="${C.muted}">${l}</text>`
+    `<text x="${x + 12}" y="${y + 40 + i * 16}" font-family="Manrope, sans-serif" font-size="12" fill="${C.muted}">${l}</text>`
   ).join('');
   return `
-    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/>
-    <text x="${x + 12}" y="${y + 21}" font-family="IBM Plex Sans, sans-serif" font-size="13" font-weight="700" fill="${titleColor}">${title}</text>
+    <rect x="${x}" y="${y}" width="${w}" height="${h}" rx="10" fill="${fill}" stroke="${stroke}" stroke-width="1.4"/>
+    <text x="${x + 12}" y="${y + 21}" font-family="Manrope, sans-serif" font-size="13" font-weight="700" fill="${titleColor}">${title}</text>
     ${lineHtml}
   `;
 }

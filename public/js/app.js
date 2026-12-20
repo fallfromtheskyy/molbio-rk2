@@ -2,14 +2,104 @@ import { ORAL_QUESTIONS } from './questions-data.js';
 import { GENETICS_PROBLEMS } from './problems-data.js';
 import { renderQuestionScheme } from './schemes.js';
 
-// === State ===
+// === Progress & Theme Storage ===
+const PROGRESS_KEY = 'molbio_rk2_progress_v1';
+const THEME_KEY = 'molbio_rk2_theme_v1';
+
+function loadProgress() {
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (!raw) return { doneQuestions: [], doneProblems: [], pctHistory: [] };
+    const p = JSON.parse(raw);
+    return {
+      doneQuestions: Array.isArray(p.doneQuestions) ? p.doneQuestions : [],
+      doneProblems: Array.isArray(p.doneProblems) ? p.doneProblems : [],
+      pctHistory: Array.isArray(p.pctHistory) ? p.pctHistory : []
+    };
+  } catch {
+    return { doneQuestions: [], doneProblems: [], pctHistory: [] };
+  }
+}
+
+let progress = loadProgress();
+const deepNotesCache = new Map();
+
+function saveProgress() {
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+  } catch {}
+  renderStatsUI();
+}
+
+function recordAttempt({ questionId = null, problemId = null, score = 0, maxScore = 35 }) {
+  if (questionId && !progress.doneQuestions.includes(questionId)) {
+    progress.doneQuestions.push(questionId);
+  }
+  if (problemId && !progress.doneProblems.includes(problemId)) {
+    progress.doneProblems.push(problemId);
+  }
+  if (maxScore > 0) {
+    progress.pctHistory.push(Math.round((score / maxScore) * 100));
+    if (progress.pctHistory.length > 60) progress.pctHistory.shift();
+  }
+  saveProgress();
+}
+
+function renderStatsUI() {
+  const qCount = progress.doneQuestions.length;
+  const pCount = progress.doneProblems.length;
+  const qEl = document.getElementById('stat-questions');
+  const pEl = document.getElementById('stat-problems');
+  if (qEl) qEl.textContent = String(qCount);
+  if (pEl) pEl.textContent = String(pCount);
+
+  const barQ = document.getElementById('bar-questions');
+  const barP = document.getElementById('bar-problems');
+  if (barQ) barQ.style.width = `${Math.min(100, Math.round((qCount / ORAL_QUESTIONS.length) * 100))}%`;
+  if (barP) barP.style.width = `${Math.min(100, Math.round((pCount / GENETICS_PROBLEMS.length) * 100))}%`;
+
+  const avgEl = document.getElementById('stat-avg');
+  const attEl = document.getElementById('stat-attempts');
+  const n = progress.pctHistory.length;
+  if (avgEl && attEl) {
+    if (n === 0) {
+      avgEl.textContent = '—';
+      attEl.textContent = '0 проверенных ответов';
+    } else {
+      const avg = Math.round(progress.pctHistory.reduce((a, b) => a + b, 0) / n);
+      avgEl.textContent = `${avg}%`;
+      attEl.textContent = `Проверено ответов: ${n}`;
+    }
+  }
+}
+
+// Theme toggle
+function initTheme() {
+  const saved = localStorage.getItem(THEME_KEY) || 'light';
+  applyTheme(saved);
+  const btn = document.getElementById('theme-toggle');
+  if (btn) {
+    btn.addEventListener('click', () => {
+      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      applyTheme(next);
+      localStorage.setItem(THEME_KEY, next);
+    });
+  }
+}
+
+function applyTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  const btn = document.getElementById('theme-toggle');
+  if (btn) btn.textContent = theme === 'dark' ? '☀️' : '🌙';
+}
+
+// === App State ===
 let ticketCount = 0;
 let currentTicket = {
   q1: null,
   q2: null,
   problem: null,
-  scores: { q1: null, q2: null, problem: null },
-  followups: { q1: [], q2: [], problem: [] }
+  scores: { q1: null, q2: null, problem: null }
 };
 
 let activeQuestionSection = 'Все';
@@ -44,6 +134,16 @@ function gradeLetter(score100) {
   if (score100 >= 60) return 'C− (удовлетв.)';
   if (score100 >= 50) return 'D (пороговый)';
   return 'F (пересдача)';
+}
+
+function switchTab(tabName) {
+  document.querySelectorAll('.nav-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === tabName);
+  });
+  document.querySelectorAll('.tab-panel').forEach(p => {
+    p.classList.toggle('active', p.id === `panel-${tabName}`);
+  });
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 // === Speech Recognition (ru-RU) ===
@@ -138,12 +238,12 @@ async function checkHealth() {
     const data = await res.json();
     if (data.ai) {
       badge.classList.add('online');
-      txt.textContent = 'Cloudflare ИИ активен';
+      txt.textContent = 'ИИ активен';
     } else {
-      txt.textContent = 'Локальный режим (демо)';
+      txt.textContent = 'Демо-режим';
     }
   } catch {
-    txt.textContent = 'Офлайн-режим';
+    txt.textContent = 'Офлайн';
   }
 }
 
@@ -202,18 +302,18 @@ function renderFeedbackHTML(result, { questionId = null, slotKey, contextTitle, 
         ${listBlock('miss', '📌 Что добавить', result.missedPoints)}
       </div>
 
-      ${result.examinerTip ? `<div class="examiner-tip"><strong>💡 Совет по экзаменатору:</strong> ${escapeHtml(result.examinerTip)}</div>` : ''}
+      ${result.examinerTip ? `<div class="examiner-tip"><strong>💡 Совет по экзаменатору и доске:</strong> ${escapeHtml(result.examinerTip)}</div>` : ''}
 
-      ${result.idealSummary ? `<div class="ideal-summary"><strong>Эталонная структура ответа:</strong>\n${escapeHtml(result.idealSummary)}</div>` : ''}
+      ${result.idealSummary ? `<div class="ideal-summary"><span class="ideal-summary-title">📖 Подробный развёрнутый разбор для экзамена</span>${escapeHtml(result.idealSummary)}</div>` : ''}
 
       ${schemeHtml}
 
       <div class="followup-box" data-followup-slot="${slotKey}" data-context-title="${escapeHtml(contextTitle)}" data-context-text="${escapeHtml(contextText)}">
-        <div class="followup-title">💬 Что-то осталось непонятным? Спроси ИИ-репетитора</div>
+        <div class="followup-title">💬 Что-то осталось непонятным? Спроси ИИ-репетитора — объяснит подробно и с примерами</div>
         <div class="followup-messages"></div>
         <form class="followup-form">
-          <input type="text" class="input-field" placeholder="Например: объясни проще или приведи пример..." required />
-          <button type="submit" class="btn btn-secondary btn-sm">Спросить</button>
+          <input type="text" class="input-field" placeholder="Например: объясни этот механизм проще или разбери клинический пример..." required />
+          <button type="submit" class="btn btn-primary btn-sm">Спросить</button>
         </form>
       </div>
     </div>
@@ -240,7 +340,7 @@ function attachFollowupHandler(container) {
 
     const botDiv = document.createElement('div');
     botDiv.className = 'chat-msg assistant';
-    botDiv.textContent = 'Думаю...';
+    botDiv.textContent = 'Готовлю подробное объяснение...';
     messagesEl.appendChild(botDiv);
 
     try {
@@ -273,8 +373,7 @@ function drawNewTicket() {
     q1,
     q2,
     problem,
-    scores: { q1: null, q2: null, problem: null },
-    followups: { q1: [], q2: [], problem: [] }
+    scores: { q1: null, q2: null, problem: null }
   };
 
   document.getElementById('ticket-number').textContent = `Билет №${ticketCount}`;
@@ -286,6 +385,8 @@ function updateTicketScoreUI() {
   const { q1, q2, problem } = currentTicket.scores;
   const total = (q1 || 0) + (q2 || 0) + (problem || 0);
   document.getElementById('total-score').textContent = String(total);
+  const barTicket = document.getElementById('bar-ticket');
+  if (barTicket) barTicket.style.width = `${Math.min(100, total)}%`;
 
   const summaryEl = document.getElementById('exam-summary');
   if (q1 !== null && q2 !== null && problem !== null) {
@@ -301,18 +402,18 @@ function updateTicketScoreUI() {
       <div class="summary-bars">
         <div class="summary-bar-item">
           <div class="card-points">Устный вопрос №1</div>
-          <div class="score-value">${q1} / 35</div>
+          <div class="stat-value" style="margin:4px 0 0">${q1} / 35</div>
         </div>
         <div class="summary-bar-item">
           <div class="card-points">Устный вопрос №2</div>
-          <div class="score-value">${q2} / 35</div>
+          <div class="stat-value" style="margin:4px 0 0">${q2} / 35</div>
         </div>
         <div class="summary-bar-item">
           <div class="card-points">Генетическая задача</div>
-          <div class="score-value">${problem} / 30</div>
+          <div class="stat-value" style="margin:4px 0 0">${problem} / 30</div>
         </div>
       </div>
-      <button class="btn btn-primary" id="btn-summary-next">Вытянуть следующий билет</button>
+      <button class="btn btn-primary" id="btn-summary-next">🎲 Вытянуть следующий билет</button>
     `;
     summaryEl.querySelector('#btn-summary-next').addEventListener('click', () => {
       drawNewTicket();
@@ -333,11 +434,11 @@ function createOralCard(slotKey, indexLabel, q) {
     </div>
     <h3 class="card-title">${escapeHtml(q.title)}</h3>
     <div class="answer-area">
-      <textarea class="answer-textarea" id="input-${slotKey}" placeholder="Объясни вопрос своими словами — можно надиктовать голосом или написать тезисно, как на рубежке..."></textarea>
+      <textarea class="answer-textarea" id="input-${slotKey}" placeholder="Объясни вопрос своими словами — можно надиктовать голосом или написать, как на рубежке..."></textarea>
       <div class="answer-actions">
         <div class="answer-actions-left">
           <button type="button" class="btn btn-mic btn-sm" data-mic="${slotKey}">🎙️ Ответить голосом</button>
-          <button type="button" class="btn btn-ghost btn-sm" data-peek-scheme="${q.id}">Посмотреть схему до ответа</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-peek-scheme="${q.id}">📐 Схема</button>
         </div>
         <div class="answer-actions-right">
           <button type="button" class="btn btn-primary" data-submit="${slotKey}">Проверить с ИИ</button>
@@ -363,7 +464,7 @@ function createOralCard(slotKey, indexLabel, q) {
       return;
     }
     submitBtn.disabled = true;
-    submitBtn.textContent = 'Проверяю ответ...';
+    submitBtn.textContent = 'Проверяю и готовлю разбор...';
     try {
       const data = await apiPost('/api/evaluate-oral', {
         question: q.title,
@@ -372,6 +473,7 @@ function createOralCard(slotKey, indexLabel, q) {
         studentAnswer: answer
       });
       currentTicket.scores[slotKey] = data.score;
+      recordAttempt({ questionId: q.id, score: data.score, maxScore: 35 });
       updateTicketScoreUI();
       resultSlot.innerHTML = renderFeedbackHTML(data, {
         questionId: q.id,
@@ -411,7 +513,7 @@ function createProblemCard(prob, { isExam = true } = {}) {
     <p class="problem-text">${escapeHtml(prob.text)}</p>
     ${imgHtml}
     <div class="answer-area">
-      <textarea class="answer-textarea" placeholder="Напиши решение: генотипы, гаметы, тип наследования, формулу кариограммы или расчёт вероятности..."></textarea>
+      <textarea class="answer-textarea" placeholder="Напиши решение: обозначения аллелей, генотипы, гаметы, тип наследования, формулу кариограммы или расчёт вероятности..."></textarea>
       <div class="answer-actions">
         <div class="answer-actions-left">
           <button type="button" class="btn btn-mic btn-sm">🎙️ Надиктовать</button>
@@ -458,6 +560,7 @@ function createProblemCard(prob, { isExam = true } = {}) {
         referenceSolution: prob.solution,
         studentAnswer: answer
       });
+      recordAttempt({ problemId: prob.id, score: data.score, maxScore: 30 });
       if (isExam) {
         currentTicket.scores.problem = data.score;
         updateTicketScoreUI();
@@ -511,6 +614,7 @@ function renderExamStack() {
 }
 
 document.getElementById('btn-new-ticket').addEventListener('click', drawNewTicket);
+document.getElementById('btn-go-schemes').addEventListener('click', () => switchTab('questions'));
 document.getElementById('btn-swap-variant').addEventListener('click', async e => {
   const btn = e.currentTarget;
   btn.disabled = true;
@@ -530,7 +634,7 @@ document.getElementById('btn-swap-variant').addEventListener('click', async e =>
     alert(`Не удалось сгенерировать вариацию: ${err.message}`);
   } finally {
     btn.disabled = false;
-    btn.textContent = 'Заменить задачу на ИИ-вариацию';
+    btn.textContent = '✨ Заменить задачу на ИИ-вариацию';
   }
 });
 
@@ -568,7 +672,10 @@ function renderQuestionsTab() {
     card.innerHTML = `
       <div class="card-header">
         <span class="card-tag">Вопрос №${q.id} · ${escapeHtml(q.section)}</span>
-        <button class="btn btn-secondary btn-sm" data-practice-q="${q.id}">Потренировать ответ с ИИ</button>
+        <div class="study-actions-row">
+          <button class="btn btn-ghost btn-sm" data-deep-notes="${q.id}">📖 Подробный конспект (ИИ)</button>
+          <button class="btn btn-secondary btn-sm" data-practice-q="${q.id}">Потренировать ответ</button>
+        </div>
       </div>
       <h3 class="card-title">${escapeHtml(q.title)}</h3>
       <div class="scheme-container">
@@ -582,9 +689,46 @@ function renderQuestionsTab() {
         ${q.keyPoints.map(kp => `<li>${escapeHtml(kp)}</li>`).join('')}
       </ul>
       <div class="examiner-tip"><strong>💡 Что рисовать экзаменатору:</strong> ${escapeHtml(q.boardTip)}</div>
+      <div class="deep-notes-box hidden"></div>
       <div class="practice-drawer hidden"></div>
     `;
 
+    // Deep AI Notes button
+    const notesBtn = card.querySelector(`[data-deep-notes="${q.id}"]`);
+    const notesBox = card.querySelector('.deep-notes-box');
+    notesBtn.addEventListener('click', async () => {
+      if (!notesBox.classList.contains('hidden')) {
+        notesBox.classList.add('hidden');
+        notesBtn.textContent = '📖 Подробный конспект (ИИ)';
+        return;
+      }
+      if (deepNotesCache.has(q.id)) {
+        notesBox.textContent = deepNotesCache.get(q.id);
+        notesBox.classList.remove('hidden');
+        notesBtn.textContent = 'Скрыть конспект';
+        return;
+      }
+      notesBtn.disabled = true;
+      notesBtn.textContent = 'Пишу конспект...';
+      try {
+        const data = await apiPost('/api/deep-notes', {
+          question: q.title,
+          keyPoints: q.keyPoints,
+          boardTip: q.boardTip
+        });
+        deepNotesCache.set(q.id, data.notes);
+        notesBox.textContent = data.notes;
+        notesBox.classList.remove('hidden');
+        notesBtn.textContent = 'Скрыть конспект';
+      } catch (err) {
+        alert(`Не удалось загрузить конспект: ${err.message}`);
+        notesBtn.textContent = '📖 Подробный конспект (ИИ)';
+      } finally {
+        notesBtn.disabled = false;
+      }
+    });
+
+    // Inline practice drawer
     const practiceBtn = card.querySelector(`[data-practice-q="${q.id}"]`);
     const drawer = card.querySelector('.practice-drawer');
     practiceBtn.addEventListener('click', () => {
@@ -621,6 +765,7 @@ function renderQuestionsTab() {
               boardTip: q.boardTip,
               studentAnswer: ta.value.trim()
             });
+            recordAttempt({ questionId: q.id, score: data.score, maxScore: 35 });
             slot.innerHTML = renderFeedbackHTML(data, {
               questionId: null,
               slotKey: `study_${q.id}`,
@@ -689,16 +834,12 @@ document.addEventListener('click', e => {
 
 // === Tabs ===
 document.querySelectorAll('.nav-btn').forEach(btn => {
-  btn.addEventListener('click', () => {
-    document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
-    document.querySelectorAll('.tab-panel').forEach(p => p.classList.remove('active'));
-    btn.classList.add('active');
-    document.getElementById(`panel-${btn.dataset.tab}`).classList.add('active');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  });
+  btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
 // === Init ===
+initTheme();
+renderStatsUI();
 checkHealth();
 drawNewTicket();
 renderQuestionsTab();
