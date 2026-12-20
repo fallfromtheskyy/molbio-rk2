@@ -1,0 +1,15 @@
+{
+  "name": "molbio-rk2",
+  "version": "1.0.0",
+  "description": "Тренажёр и симулятор рубежного контроля №2 по молекулярной биологии и медицинской генетике (Медицина и МПФ 2026)",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy",
+    "local": "node scripts/local-server.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
