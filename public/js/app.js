@@ -117,6 +117,58 @@ function escapeHtml(str = '') {
     .replace(/"/g, '&quot;');
 }
 
+function formatInline(text) {
+  return escapeHtml(text)
+    .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code class="inline-code">$1</code>');
+}
+
+function renderRichText(raw = '') {
+  const cleaned = String(raw || '')
+    .replace(/^```[a-z]*\s*/gim, '')
+    .replace(/\s*```$/gim, '')
+    .trim();
+  if (!cleaned) return '';
+
+  const lines = cleaned.split(/\r?\n/);
+  const html = [];
+  let inList = false;
+
+  const closeList = () => {
+    if (inList) {
+      html.push('</ul>');
+      inList = false;
+    }
+  };
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line) {
+      closeList();
+      continue;
+    }
+    const headingMatch = line.match(/^#{1,4}\s+(.+)$/);
+    if (headingMatch) {
+      closeList();
+      html.push(`<h4 class="rich-h">${formatInline(headingMatch[1])}</h4>`);
+      continue;
+    }
+    const bulletMatch = line.match(/^(?:[-•*]|\d+\.)\s+(.+)$/);
+    if (bulletMatch) {
+      if (!inList) {
+        html.push('<ul class="rich-list">');
+        inList = true;
+      }
+      html.push(`<li>${formatInline(bulletMatch[1])}</li>`);
+      continue;
+    }
+    closeList();
+    html.push(`<p class="rich-p">${formatInline(line)}</p>`);
+  }
+  closeList();
+  return html.join('');
+}
+
 function pickRandom(arr, excludeIds = new Set()) {
   const pool = arr.filter(item => !excludeIds.has(item.id));
   const list = pool.length ? pool : arr;
@@ -276,7 +328,7 @@ function renderFeedbackHTML(result, { questionId = null, slotKey, contextTitle, 
 
   const listBlock = (cls, title, items) =>
     items && items.length
-      ? `<div class="fb-block ${cls}"><h4>${title}</h4><ul>${items.map(i => `<li>${escapeHtml(i)}</li>`).join('')}</ul></div>`
+      ? `<div class="fb-block ${cls}"><h4>${title}</h4><ul>${items.map(i => `<li>${formatInline(i)}</li>`).join('')}</ul></div>`
       : '';
 
   const schemeHtml = questionId
@@ -302,9 +354,9 @@ function renderFeedbackHTML(result, { questionId = null, slotKey, contextTitle, 
         ${listBlock('miss', '📌 Что добавить', result.missedPoints)}
       </div>
 
-      ${result.examinerTip ? `<div class="examiner-tip"><strong>💡 Совет по экзаменатору и доске:</strong> ${escapeHtml(result.examinerTip)}</div>` : ''}
+      ${result.examinerTip ? `<div class="examiner-tip"><strong>💡 Совет по экзаменатору и доске:</strong> ${formatInline(result.examinerTip)}</div>` : ''}
 
-      ${result.idealSummary ? `<div class="ideal-summary"><span class="ideal-summary-title">📖 Подробный развёрнутый разбор для экзамена</span>${escapeHtml(result.idealSummary)}</div>` : ''}
+      ${result.idealSummary ? `<div class="ideal-summary"><span class="ideal-summary-title">📖 Подробный развёрнутый разбор для экзамена</span><div class="rich-content">${renderRichText(result.idealSummary)}</div></div>` : ''}
 
       ${schemeHtml}
 
@@ -350,7 +402,7 @@ function attachFollowupHandler(container) {
         studentQuestion: q,
         history
       });
-      botDiv.textContent = data.answer;
+      botDiv.innerHTML = `<div class="rich-content">${renderRichText(data.answer)}</div>`;
       history.push({ role: 'user', content: q }, { role: 'assistant', content: data.answer });
     } catch (err) {
       botDiv.textContent = `Не удалось получить ответ: ${err.message}`;
@@ -703,7 +755,7 @@ function renderQuestionsTab() {
         return;
       }
       if (deepNotesCache.has(q.id)) {
-        notesBox.textContent = deepNotesCache.get(q.id);
+        notesBox.innerHTML = `<div class="rich-content">${renderRichText(deepNotesCache.get(q.id))}</div>`;
         notesBox.classList.remove('hidden');
         notesBtn.textContent = 'Скрыть конспект';
         return;
@@ -717,7 +769,7 @@ function renderQuestionsTab() {
           boardTip: q.boardTip
         });
         deepNotesCache.set(q.id, data.notes);
-        notesBox.textContent = data.notes;
+        notesBox.innerHTML = `<div class="rich-content">${renderRichText(data.notes)}</div>`;
         notesBox.classList.remove('hidden');
         notesBtn.textContent = 'Скрыть конспект';
       } catch (err) {

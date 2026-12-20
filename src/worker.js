@@ -16,21 +16,115 @@ function jsonResponse(data, status = 200) {
   });
 }
 
-function extractJson(text) {
-  if (!text || typeof text !== 'string') return null;
-  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : text.trim();
-  const start = candidate.indexOf('{');
-  const end = candidate.lastIndexOf('}');
-  if (start === -1 || end === -1 || end <= start) return null;
-  try {
-    return JSON.parse(candidate.slice(start, end + 1));
-  } catch {
-    return null;
+/**
+ * Escapes raw newlines/tabs inside JSON string literals so JSON.parse succeeds
+ * even when an LLM outputs multi-line prose inside a JSON string field.
+ */
+function sanitizeJsonStringLiterals(str) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+      } else if (ch === '\\') {
+        out += ch;
+        escaped = true;
+      } else if (ch === '"') {
+        out += ch;
+        inString = false;
+      } else if (ch === '\n') {
+        out += '\\n';
+      } else if (ch === '\r') {
+        out += '';
+      } else if (ch === '\t') {
+        out += '\\t';
+      } else {
+        out += ch;
+      }
+    } else {
+      if (ch === '"') inString = true;
+      out += ch;
+    }
   }
+  return out;
 }
 
-async function callAI(env, messages, { maxTokens = 2200, temperature = 0.28 } = {}) {
+/**
+ * Attempts to repair truncated JSON (e.g., if max_tokens cut off the last few chars)
+ * by closing an unclosed string and balancing brackets/braces.
+ */
+function closeTruncatedJson(str) {
+  let s = str.trim().replace(/,\s*$/, '');
+  let inString = false;
+  let escaped = false;
+  const stack = [];
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+    } else {
+      if (ch === '"') inString = true;
+      else if (ch === '{') stack.push('}');
+      else if (ch === '[') stack.push(']');
+      else if ((ch === '}' || ch === ']') && stack.length) stack.pop();
+    }
+  }
+  if (inString) s += '"';
+  s = s.replace(/,\s*$/, '');
+  while (stack.length) s += stack.pop();
+  return s;
+}
+
+function extractJson(text) {
+  if (!text) return null;
+  if (typeof text === 'object') return text;
+  if (typeof text !== 'string') return null;
+
+  // Strip ```json ... ``` fences (even if closing fence is missing)
+  let candidate = text.trim();
+  candidate = candidate.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
+
+  const start = candidate.indexOf('{');
+  if (start === -1) return null;
+  const end = candidate.lastIndexOf('}');
+  const sliced = end > start ? candidate.slice(start, end + 1) : candidate.slice(start);
+
+  // Attempt 1: direct parse
+  try {
+    return JSON.parse(sliced);
+  } catch {}
+
+  // Attempt 2: sanitize literal newlines/tabs inside string values
+  const sanitized = sanitizeJsonStringLiterals(sliced);
+  try {
+    return JSON.parse(sanitized);
+  } catch {}
+
+  // Attempt 3: remove trailing commas before } or ]
+  const noTrailing = sanitized.replace(/,\s*([}\]])/g, '$1');
+  try {
+    return JSON.parse(noTrailing);
+  } catch {}
+
+  // Attempt 4: repair truncated JSON
+  try {
+    return JSON.parse(closeTruncatedJson(noTrailing));
+  } catch {}
+
+  return null;
+}
+
+async function callAI(env, messages, { maxTokens = 2600, temperature = 0.25, jsonMode = false } = {}) {
   if (!env.AI) {
     throw new Error('Workers AI binding (env.AI) is not configured.');
   }
@@ -38,19 +132,35 @@ async function callAI(env, messages, { maxTokens = 2200, temperature = 0.28 } = 
   let lastError = null;
   for (const model of models) {
     try {
-      const res = await env.AI.run(model, {
+      const payload = {
         messages,
         max_tokens: maxTokens,
         temperature
-      });
-      const content =
-        typeof res === 'string'
-          ? res
-          : res?.response || res?.choices?.[0]?.message?.content || '';
-      if (content) return content;
+      };
+      if (jsonMode) {
+        payload.response_format = { type: 'json_object' };
+      }
+      const res = await env.AI.run(model, payload);
+      const raw = res?.response ?? res?.choices?.[0]?.message?.content ?? res;
+      if (raw) return raw;
     } catch (err) {
-      lastError = err;
-      console.error(JSON.stringify({ event: 'ai_model_error', model, error: String(err) }));
+      // Retry without response_format if a model rejects json_object
+      if (jsonMode) {
+        try {
+          const res = await env.AI.run(model, {
+            messages,
+            max_tokens: maxTokens,
+            temperature
+          });
+          const raw = res?.response ?? res?.choices?.[0]?.message?.content ?? res;
+          if (raw) return raw;
+        } catch (err2) {
+          lastError = err2;
+        }
+      } else {
+        lastError = err;
+      }
+      console.error(JSON.stringify({ event: 'ai_model_error', model, error: String(lastError || err) }));
     }
   }
   throw lastError || new Error('Workers AI returned empty response');
@@ -71,6 +181,11 @@ function verdictFromRatio(score, max) {
   return 'Нужно повторить (F)';
 }
 
+function buildFallbackSummary(keyPoints, boardTip) {
+  const pts = (keyPoints || []).map((p, i) => `${i + 1}. ${p}`).join('\n');
+  return `### Ключевые положения для ответа\n${pts}\n\n### Что нарисовать на доске\n${boardTip || 'Опорную схему по ключевым терминам и примерам.'}`;
+}
+
 async function handleEvaluateOral(request, env) {
   const body = await request.json();
   const { question, keyPoints = [], boardTip = '', studentAnswer = '' } = body || {};
@@ -83,15 +198,15 @@ async function handleEvaluateOral(request, env) {
 Твоя задача — дать ПОДРОБНЫЙ, ОБЪЁМНЫЙ и по-настоящему полезный разбор ответа студента, чтобы после прочтения он полностью понял тему и смог сдать экзамен на высокий балл.
 Учитывай, что ответ мог быть надиктован голосом (оценивай медицинский смысл, а не опечатки).
 
-Отвечай СТРОГО валидным JSON без лишнего текста вне JSON.
+ВАЖНО: верни ТОЛЬКО чистый валидный JSON-объект (без \`\`\`json и без пояснений вне JSON). Внутри строковых значений JSON используй \\n для переносов строк и ёлочки «» вместо двойных кавычек.
 Схема JSON:
 {
   "score": number (целое число от 0 до 35),
-  "correctPoints": string[] (2-5 развёрнутых пунктов: что студент объяснил правильно и почему это важно),
-  "corrections": string[] (0-5 подробных пунктов: где именно была ошибка или неточность, и как звучит правильная формулировка с объяснением),
-  "missedPoints": string[] (0-5 подробных пунктов: важные термины, механизмы, гены, формулы или клинические примеры, которые нужно обязательно добавить на экзамене),
-  "examinerTip": string (2-3 предложения: на чём обычно ловит экзаменатор, какие доп. вопросы может задать и что именно лучше нарисовать на доске),
-  "idealSummary": string (ОБЪЁМНЫЙ, структурированный эталонный ответ на 10-16 предложений, разбитый на абзацы с подзаголовками: 1) Определение и суть; 2) Молекулярный/генетический механизм; 3) Классификация или типы; 4) Клинические примеры, гены/кариотипы и диагностика; 5) Как легко запомнить для ответа у доски)
+  "correctPoints": string[] (2-4 пункта: что студент объяснил правильно),
+  "corrections": string[] (0-4 пункта: где именно ошибка или неточность и как правильно),
+  "missedPoints": string[] (0-5 пунктов: важные термины, механизмы, гены, формулы или клинические примеры, которые стоит добавить),
+  "examinerTip": string (2-3 предложения: на чём ловит экзаменатор и что нарисовать на доске),
+  "idealSummary": string (ОБЪЁМНЫЙ структурированный эталонный ответ: используй заголовки вида ### 1. Определение и суть, ### 2. Механизм и закономерности, ### 3. Клинические примеры и диагностика, ### 4. Как запомнить для доски — с маркированными списками и выделением **ключевых терминов**)
 }`;
 
   const userPrompt = `Вопрос РК 2: ${question}
@@ -106,24 +221,24 @@ ${keyPoints.map((p, i) => `${i + 1}. ${p}`).join('\n')}
 ${studentAnswer.trim()}
 """
 
-Оцени ответ объективно от 0 до 35 баллов и дай максимально подробный, понятный, объёмный разбор. Верни только JSON.`;
+Оцени ответ объективно от 0 до 35 баллов и дай максимально подробный, понятный, структурированный разбор. Верни только чистый JSON.`;
 
   const raw = await callAI(env, [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userPrompt }
-  ], { maxTokens: 2400, temperature: 0.28 });
+  ], { maxTokens: 2800, temperature: 0.25, jsonMode: true });
 
   const parsed = extractJson(raw);
   if (!parsed) {
     return jsonResponse({
-      score: 18,
+      score: 12,
       maxScore: 35,
-      verdict: verdictFromRatio(18, 35),
-      correctPoints: ['Ответ получен и обработан.'],
+      verdict: verdictFromRatio(12, 35),
+      correctPoints: ['Ответ принят, но ИИ вернул нестандартный формат — ниже приведён эталонный разбор вопроса.'],
       corrections: [],
-      missedPoints: [],
+      missedPoints: keyPoints.slice(0, 4),
       examinerTip: boardTip || 'Обязательно подкрепляй устный ответ схемой на доске.',
-      idealSummary: raw.slice(0, 3000)
+      idealSummary: buildFallbackSummary(keyPoints, boardTip)
     });
   }
 
@@ -136,7 +251,7 @@ ${studentAnswer.trim()}
     corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
     missedPoints: Array.isArray(parsed.missedPoints) ? parsed.missedPoints : [],
     examinerTip: parsed.examinerTip || boardTip,
-    idealSummary: parsed.idealSummary || ''
+    idealSummary: parsed.idealSummary || buildFallbackSummary(keyPoints, boardTip)
   });
 }
 
@@ -149,18 +264,17 @@ async function handleEvaluateProblem(request, env) {
   }
 
   const systemPrompt = `Ты — преподаватель медицинской генетики, проверяющий генетическую задачу на рубежном контроле №2 (максимум 30 баллов).
-Сравни решение студента с эталоном. Дай ПОДРОБНЫЙ, ПОШАГОВЫЙ и ОБЪЁМНЫЙ разбор: проверь обозначения аллелей, генотипы родителей (P), гаметы (G), решётку Пеннета / вероятности, формулы кариограмм или логику исключения типов наследования в родословной.
-Если есть ошибка — подробно объясни, на каком именно шаге она произошла и как правильно рассуждать.
+Сравни решение студента с эталоном. Дай ПОДРОБНЫЙ, ПОШАГОВЫЙ и ОБЪЁМНЫЙ разбор: проверь обозначения аллелей, генотипы родителей (P), гаметы (G), вероятности, формулы кариограмм или логику исключения типов наследования в родословной.
 
-Отвечай СТРОГО валидным JSON без лишнего текста вне JSON.
+ВАЖНО: верни ТОЛЬКО чистый валидный JSON-объект (без \`\`\`json и без текста вне JSON). Внутри строк используй \\n для переносов и кавычки «».
 Схема JSON:
 {
   "score": number (целое число от 0 до 30),
-  "correctPoints": string[] (развёрнуто: какие шаги и выводы выполнены верно),
-  "corrections": string[] (подробно: конкретные ошибки в генотипах, расчётах, формуле или типе наследования + правильный ход мысли),
-  "missedPoints": string[] (что не дописано для полного балла: гаметы, обоснование исключения других типов, дроби/проценты),
-  "examinerTip": string (2-3 предложения: как красиво оформить решение у доски и какие доп. вопросы задают по таким задачам),
-  "idealSummary": string (подробное, объёмное пошаговое решение с пояснением каждого действия и чётким финальным ответом)
+  "correctPoints": string[] (какие шаги выполнены верно),
+  "corrections": string[] (конкретные ошибки в генотипах, расчётах, формуле или типе наследования + правильный ход мысли),
+  "missedPoints": string[] (что не дописано для полного балла),
+  "examinerTip": string (2-3 предложения: как оформить решение у доски и на чём часто ошибаются),
+  "idealSummary": string (подробное пошаговое решение с заголовками ### Шаг 1, ### Шаг 2 и **финальным ответом**)
 }`;
 
   const userPrompt = `Задача: ${title}
@@ -178,24 +292,24 @@ ${referenceSolution}
 ${studentAnswer.trim()}
 """
 
-Оцени решение от 0 до 30 баллов и дай подробнейшее объяснение. Верни только JSON.`;
+Оцени решение от 0 до 30 баллов и дай подробнейшее объяснение. Верни только чистый JSON.`;
 
   const raw = await callAI(env, [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userPrompt }
-  ], { maxTokens: 2200, temperature: 0.25 });
+  ], { maxTokens: 2500, temperature: 0.25, jsonMode: true });
 
   const parsed = extractJson(raw);
   if (!parsed) {
     return jsonResponse({
-      score: 15,
+      score: 12,
       maxScore: 30,
-      verdict: verdictFromRatio(15, 30),
-      correctPoints: ['Решение принято на проверку.'],
+      verdict: verdictFromRatio(12, 30),
+      correctPoints: ['Решение принято — сверь свои шаги с подробным эталонным решением ниже.'],
       corrections: [],
-      missedPoints: [],
+      missedPoints: rubric.slice(0, 3),
       examinerTip: 'Обязательно записывай обозначения аллелей, генотипы родителей (P), гаметы (G) и итоговый ответ.',
-      idealSummary: raw.slice(0, 2800)
+      idealSummary: referenceSolution
     });
   }
 
@@ -224,12 +338,12 @@ async function handleExplain(request, env) {
     {
       role: 'system',
       content: `Ты — сильный, понятный и внимательный репетитор по молекулярной биологии и медицинской генетике для студентов-медиков (подготовка к РК 2).
-Давай ПОДРОБНЫЕ, ОБЪЁМНЫЕ и хорошо структурированные объяснения:
-1. Сначала простыми словами и с живой аналогией объясни саму суть.
+Давай ПОДРОБНЫЕ, ОБЪЁМНЫЕ и красиво структурированные объяснения:
+1. Сначала простыми словами и с живой аналогией объясни суть.
 2. Затем раскрой молекулярный/генетический механизм шаг за шагом.
 3. Приведи 2–3 конкретных клинических примера (с генами, кариотипами или цифрами).
 4. В конце дай короткую мнемонику или правило, чтобы легко вспомнить на экзамене.
-Используй аккуратное разбиение на абзацы и маркированные списки. Отвечай на русском языке.
+Используй подзаголовки ###, маркированные списки и выделение **ключевых терминов**. Не используй JSON или блоки кода. Отвечай на русском языке.
 
 Текущая тема/вопрос: ${contextTitle}
 Контекст: ${contextText}`
@@ -243,8 +357,8 @@ async function handleExplain(request, env) {
   }
   messages.push({ role: 'user', content: studentQuestion.trim() });
 
-  const reply = await callAI(env, messages, { maxTokens: 1800, temperature: 0.35 });
-  return jsonResponse({ answer: reply.trim() });
+  const reply = await callAI(env, messages, { maxTokens: 1800, temperature: 0.35, jsonMode: false });
+  return jsonResponse({ answer: String(reply).trim() });
 }
 
 async function handleDeepNotes(request, env) {
@@ -260,14 +374,14 @@ async function handleDeepNotes(request, env) {
       role: 'system',
       content: `Ты — автор лучшего конспекта по молекулярной биологии и медицинской генетике для студентов-медиков (РК 2).
 Напиши ПОЛНЫЙ, ОБЪЁМНЫЙ и идеально структурированный конспект для устного ответа на 35/35 баллов:
-- 📌 Определение и главный смысл (простыми словами + академическая формулировка)
-- 🧬 Механизм и закономерности (подробно, по шагам)
-- 📋 Классификация / виды и ключевые формулы
-- 🏥 Клинические примеры (конкретные болезни, гены, кариотипы, симптомы, диагностика)
-- ✏️ Что нарисовать экзаменатору на доске и как комментировать схему
-- ⚠️ Частые вопросы экзаменатора (2–3 каверзных вопроса с короткими ответами)
+### 📌 Определение и главный смысл
+### 🧬 Механизм и закономерности (по шагам)
+### 📋 Классификация, типы и формулы
+### 🏥 Клинические примеры (болезни, гены, кариотипы, диагностика)
+### ✏️ Что нарисовать экзаменатору на доске
+### ⚠️ Частые каверзные вопросы экзаменатора (с ответами)
 
-Пиши чётко, живо, объёмно и понятно. На русском языке.`
+Используй маркированные списки и выделение **жирным** для ключевых терминов. Не используй JSON и блоки кода. На русском языке.`
     },
     {
       role: 'user',
@@ -275,34 +389,34 @@ async function handleDeepNotes(request, env) {
     }
   ];
 
-  const notes = await callAI(env, messages, { maxTokens: 2400, temperature: 0.3 });
-  return jsonResponse({ notes: notes.trim() });
+  const notes = await callAI(env, messages, { maxTokens: 2400, temperature: 0.3, jsonMode: false });
+  return jsonResponse({ notes: String(notes).trim() });
 }
 
 async function handleGenerateVariant(request, env) {
   const body = await request.json();
   const { category = 'Классическая генетика', baseTitle = '', baseText = '' } = body || {};
 
-  const systemPrompt = `Ты — преподаватель медицинской генетики. Составь НОВУЮ тренировочную задачу для рубежного контроля №2, похожую по типу и уровню сложности на исходную, но с изменённым сюжетом, признаками, генотипами или цифрами (как бывает на реальном экзамене).
-Задача должна быть 100% математически и генетически корректной, полностью самодостаточной в текстовом виде (без опоры на внешние картинки).
-Отвечай СТРОГО валидным JSON без лишнего текста вне JSON:
+  const systemPrompt = `Ты — преподаватель медицинской генетики. Составь НОВУЮ тренировочную задачу для рубежного контроля №2, похожую по типу и уровню сложности на исходную, но с изменённым сюжетом, признаками, генотипами или цифрами.
+Задача должна быть 100% математически и генетически корректной, полностью самодостаточной в текстовом виде.
+ВАЖНО: верни ТОЛЬКО чистый валидный JSON-объект (без \`\`\`json). Внутри строк используй \\n для переносов и кавычки «».
 {
-  "title": string (короткое название задачи),
-  "text": string (полное условие новой задачи на русском языке),
-  "rubric": string[] (3-5 ключевых пунктов правильного решения),
-  "solution": string (очень подробное пошаговое решение с объяснением логики и точным ответом)
+  "title": string,
+  "text": string,
+  "rubric": string[],
+  "solution": string
 }`;
 
   const userPrompt = `Категория: ${category}
 Исходная задача («${baseTitle}»):
 ${baseText}
 
-Придумай новую задачу-аналог с другими признаками/числами/формулировкой, чтобы студент реально проверил понимание темы. Верни только JSON.`;
+Придумай новую задачу-аналог с другими признаками/числами/формулировкой. Верни только чистый JSON.`;
 
   const raw = await callAI(env, [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userPrompt }
-  ], { maxTokens: 1500, temperature: 0.65 });
+  ], { maxTokens: 1600, temperature: 0.65, jsonMode: true });
 
   const parsed = extractJson(raw);
   if (!parsed || !parsed.text) {
