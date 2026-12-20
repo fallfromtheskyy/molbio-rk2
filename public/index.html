@@ -28,6 +28,11 @@
       </nav>
 
       <div class="header-actions">
+        <div class="persona-switch" role="group" aria-label="Стиль преподавателя">
+          <button type="button" class="persona-btn active" data-persona="normal" id="persona-normal">🎓 Обычный</button>
+          <button type="button" class="persona-btn" data-persona="roast" id="persona-roast">🔥 Прожарка</button>
+        </div>
+        <button class="icon-toggle-btn active" id="voice-auto-toggle" type="button" title="Автоозвучка реакции ИИ голосом" aria-label="Автоозвучка ИИ">🔊</button>
         <div class="ai-status" id="ai-status" title="Статус серверного ИИ">
           <span class="status-dot"></span>
           <span class="status-text">ИИ...</span>

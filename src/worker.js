@@ -186,22 +186,31 @@ function buildFallbackSummary(keyPoints, boardTip) {
   return `### Ключевые положения для ответа\n${pts}\n\n### Что нарисовать на доске\n${boardTip || 'Опорную схему по ключевым терминам и примерам.'}`;
 }
 
+function personaDirective(persona) {
+  if (persona === 'roast') {
+    return `СТИЛЬ ОБЩЕНИЯ: ты — харизматичный, дерзкий и очень смешной препод-медик в режиме «прожарки» (студенческий сленг, острый сарказм, подколы, экспрессия, но БЕЗ грязных оскорблений и цензурных блокировок — в духе «Брат, ты серьёзно перепутал Дауна с Тёрнером?!», «Ну всё, пациент не выжил, собирайся!»).
+При этом оценка по баллам остаётся честной, а медицинские факты в разборе — 100% точными и подробными!`;
+  }
+  return `СТИЛЬ ОБЩЕНИЯ: ты — опытный, доброжелательный и требовательный преподаватель медицинского вуза. Говоришь чётко, уважительно, структурно и поддерживающе.`;
+}
+
 async function handleEvaluateOral(request, env) {
   const body = await request.json();
-  const { question, keyPoints = [], boardTip = '', studentAnswer = '' } = body || {};
+  const { question, keyPoints = [], boardTip = '', studentAnswer = '', persona = 'normal' } = body || {};
 
   if (!question || !studentAnswer.trim()) {
     return jsonResponse({ error: 'Нужен текст вопроса и ответ студента.' }, 400);
   }
 
-  const systemPrompt = `Ты — опытный, доброжелательный преподаватель молекулярной биологии и медицинской генетики в медицинском вузе (РК 2, шкала 0–35 баллов за один устный вопрос).
-Твоя задача — дать ПОДРОБНЫЙ, ОБЪЁМНЫЙ и по-настоящему полезный разбор ответа студента, чтобы после прочтения он полностью понял тему и смог сдать экзамен на высокий балл.
+  const systemPrompt = `Ты проверяешь устный ответ студента на рубежном контроле №2 по молекулярной биологии и медицинской генетике (шкала 0–35 баллов).
+${personaDirective(persona)}
 Учитывай, что ответ мог быть надиктован голосом (оценивай медицинский смысл, а не опечатки).
 
 ВАЖНО: верни ТОЛЬКО чистый валидный JSON-объект (без \`\`\`json и без пояснений вне JSON). Внутри строковых значений JSON используй \\n для переносов строк и ёлочки «» вместо двойных кавычек.
 Схема JSON:
 {
   "score": number (целое число от 0 до 35),
+  "spokenReaction": string (2-4 живых предложения для озвучки голосом вслух: твоя яркая устная реакция на ответ студента в заданном стиле, упоминание балла и главный вывод — без markdown-символов и без эмодзи),
   "correctPoints": string[] (2-4 пункта: что студент объяснил правильно),
   "corrections": string[] (0-4 пункта: где именно ошибка или неточность и как правильно),
   "missedPoints": string[] (0-5 пунктов: важные термины, механизмы, гены, формулы или клинические примеры, которые стоит добавить),
@@ -226,7 +235,7 @@ ${studentAnswer.trim()}
   const raw = await callAI(env, [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userPrompt }
-  ], { maxTokens: 2800, temperature: 0.25, jsonMode: true });
+  ], { maxTokens: 2800, temperature: persona === 'roast' ? 0.45 : 0.25, jsonMode: true });
 
   const parsed = extractJson(raw);
   if (!parsed) {
@@ -234,7 +243,10 @@ ${studentAnswer.trim()}
       score: 12,
       maxScore: 35,
       verdict: verdictFromRatio(12, 35),
-      correctPoints: ['Ответ принят, но ИИ вернул нестандартный формат — ниже приведён эталонный разбор вопроса.'],
+      spokenReaction: persona === 'roast'
+        ? 'Так, ответ принял, но давай по-честному: пробелов хватает. Смотри разбор на экране и запоминай схему!'
+        : 'Ответ принят. Ниже приведён подробный эталонный разбор вопроса и схема для доски.',
+      correctPoints: ['Ответ принят — ниже приведён подробный эталонный разбор вопроса.'],
       corrections: [],
       missedPoints: keyPoints.slice(0, 4),
       examinerTip: boardTip || 'Обязательно подкрепляй устный ответ схемой на доске.',
@@ -247,6 +259,7 @@ ${studentAnswer.trim()}
     score,
     maxScore: 35,
     verdict: verdictFromRatio(score, 35),
+    spokenReaction: parsed.spokenReaction || `Ставлю ${score} из 35 баллов. Посмотри разбор и схему ниже.`,
     correctPoints: Array.isArray(parsed.correctPoints) ? parsed.correctPoints : [],
     corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
     missedPoints: Array.isArray(parsed.missedPoints) ? parsed.missedPoints : [],
@@ -257,19 +270,21 @@ ${studentAnswer.trim()}
 
 async function handleEvaluateProblem(request, env) {
   const body = await request.json();
-  const { title = '', problemText = '', rubric = [], referenceSolution = '', studentAnswer = '' } = body || {};
+  const { title = '', problemText = '', rubric = [], referenceSolution = '', studentAnswer = '', persona = 'normal' } = body || {};
 
   if (!problemText || !studentAnswer.trim()) {
     return jsonResponse({ error: 'Нужно условие задачи и решение студента.' }, 400);
   }
 
-  const systemPrompt = `Ты — преподаватель медицинской генетики, проверяющий генетическую задачу на рубежном контроле №2 (максимум 30 баллов).
-Сравни решение студента с эталоном. Дай ПОДРОБНЫЙ, ПОШАГОВЫЙ и ОБЪЁМНЫЙ разбор: проверь обозначения аллелей, генотипы родителей (P), гаметы (G), вероятности, формулы кариограмм или логику исключения типов наследования в родословной.
+  const systemPrompt = `Ты проверяешь генетическую задачу на рубежном контроле №2 (максимум 30 баллов).
+${personaDirective(persona)}
+Сравни решение студента с эталоном. Дай ПОДРОБНЫЙ, ПОШАГОВЫЙ разбор: проверь обозначения аллелей, генотипы родителей (P), гаметы (G), вероятности, формулы кариограмм или логику родословной.
 
 ВАЖНО: верни ТОЛЬКО чистый валидный JSON-объект (без \`\`\`json и без текста вне JSON). Внутри строк используй \\n для переносов и кавычки «».
 Схема JSON:
 {
   "score": number (целое число от 0 до 30),
+  "spokenReaction": string (2-3 живых предложения для озвучки голосом вслух в заданном стиле, без markdown и без эмодзи),
   "correctPoints": string[] (какие шаги выполнены верно),
   "corrections": string[] (конкретные ошибки в генотипах, расчётах, формуле или типе наследования + правильный ход мысли),
   "missedPoints": string[] (что не дописано для полного балла),
@@ -297,7 +312,7 @@ ${studentAnswer.trim()}
   const raw = await callAI(env, [
     { role: 'system', content: systemPrompt },
     { role: 'user', content: userPrompt }
-  ], { maxTokens: 2500, temperature: 0.25, jsonMode: true });
+  ], { maxTokens: 2500, temperature: persona === 'roast' ? 0.45 : 0.25, jsonMode: true });
 
   const parsed = extractJson(raw);
   if (!parsed) {
@@ -305,6 +320,9 @@ ${studentAnswer.trim()}
       score: 12,
       maxScore: 30,
       verdict: verdictFromRatio(12, 30),
+      spokenReaction: persona === 'roast'
+        ? 'Так, давай сверим твои расчёты с эталоном — ниже всё разложено по шагам!'
+        : 'Решение принято. Сверь свои шаги с подробным эталонным решением ниже.',
       correctPoints: ['Решение принято — сверь свои шаги с подробным эталонным решением ниже.'],
       corrections: [],
       missedPoints: rubric.slice(0, 3),
@@ -318,6 +336,7 @@ ${studentAnswer.trim()}
     score,
     maxScore: 30,
     verdict: verdictFromRatio(score, 30),
+    spokenReaction: parsed.spokenReaction || `Ставлю ${score} из 30 баллов за задачу. Разбор уже на экране.`,
     correctPoints: Array.isArray(parsed.correctPoints) ? parsed.correctPoints : [],
     corrections: Array.isArray(parsed.corrections) ? parsed.corrections : [],
     missedPoints: Array.isArray(parsed.missedPoints) ? parsed.missedPoints : [],
@@ -328,7 +347,7 @@ ${studentAnswer.trim()}
 
 async function handleExplain(request, env) {
   const body = await request.json();
-  const { contextTitle = '', contextText = '', studentQuestion = '', history = [] } = body || {};
+  const { contextTitle = '', contextText = '', studentQuestion = '', history = [], persona = 'normal' } = body || {};
 
   if (!studentQuestion.trim()) {
     return jsonResponse({ error: 'Напиши вопрос для ИИ-репетитора.' }, 400);
@@ -337,7 +356,8 @@ async function handleExplain(request, env) {
   const messages = [
     {
       role: 'system',
-      content: `Ты — сильный, понятный и внимательный репетитор по молекулярной биологии и медицинской генетике для студентов-медиков (подготовка к РК 2).
+      content: `Ты — репетитор по молекулярной биологии и медицинской генетике для студентов-медиков (подготовка к РК 2).
+${personaDirective(persona)}
 Давай ПОДРОБНЫЕ, ОБЪЁМНЫЕ и красиво структурированные объяснения:
 1. Сначала простыми словами и с живой аналогией объясни суть.
 2. Затем раскрой молекулярный/генетический механизм шаг за шагом.
@@ -357,7 +377,7 @@ async function handleExplain(request, env) {
   }
   messages.push({ role: 'user', content: studentQuestion.trim() });
 
-  const reply = await callAI(env, messages, { maxTokens: 1800, temperature: 0.35, jsonMode: false });
+  const reply = await callAI(env, messages, { maxTokens: 1800, temperature: persona === 'roast' ? 0.5 : 0.35, jsonMode: false });
   return jsonResponse({ answer: String(reply).trim() });
 }
 

@@ -2,9 +2,18 @@ import { ORAL_QUESTIONS } from './questions-data.js';
 import { GENETICS_PROBLEMS } from './problems-data.js';
 import { renderQuestionScheme } from './schemes.js';
 
-// === Progress & Theme Storage ===
+// === Storage Keys ===
 const PROGRESS_KEY = 'molbio_rk2_progress_v1';
 const THEME_KEY = 'molbio_rk2_theme_v1';
+const PERSONA_KEY = 'molbio_rk2_persona_v1';
+const VOICE_AUTO_KEY = 'molbio_rk2_voice_auto_v1';
+
+// === State ===
+let currentPersona = localStorage.getItem(PERSONA_KEY) === 'roast' ? 'roast' : 'normal';
+let voiceAutoSpeak = localStorage.getItem(VOICE_AUTO_KEY) !== '0';
+
+let questionsRendered = false;
+let problemsRendered = false;
 
 function loadProgress() {
   try {
@@ -73,24 +82,124 @@ function renderStatsUI() {
   }
 }
 
-// Theme toggle
-function initTheme() {
-  const saved = localStorage.getItem(THEME_KEY) || 'light';
-  applyTheme(saved);
-  const btn = document.getElementById('theme-toggle');
-  if (btn) {
-    btn.addEventListener('click', () => {
-      const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
-      applyTheme(next);
-      localStorage.setItem(THEME_KEY, next);
-    });
-  }
-}
-
+// === Theme, Persona & Voice Auto-Speak ===
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
   const btn = document.getElementById('theme-toggle');
   if (btn) btn.textContent = theme === 'dark' ? '☀️' : '🌙';
+}
+
+function initHeaderControls() {
+  applyTheme(localStorage.getItem(THEME_KEY) || 'light');
+  document.getElementById('theme-toggle')?.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    localStorage.setItem(THEME_KEY, next);
+  });
+
+  // Persona switch
+  const personaBtns = document.querySelectorAll('.persona-btn');
+  const syncPersonaUI = () => {
+    personaBtns.forEach(b => b.classList.toggle('active', b.dataset.persona === currentPersona));
+  };
+  syncPersonaUI();
+  personaBtns.forEach(btn => {
+    btn.addEventListener('click', () => {
+      currentPersona = btn.dataset.persona;
+      localStorage.setItem(PERSONA_KEY, currentPersona);
+      syncPersonaUI();
+    });
+  });
+
+  // Voice auto-speak toggle
+  const voiceBtn = document.getElementById('voice-auto-toggle');
+  const syncVoiceUI = () => {
+    if (!voiceBtn) return;
+    voiceBtn.classList.toggle('active', voiceAutoSpeak);
+    voiceBtn.textContent = voiceAutoSpeak ? '🔊' : '🔇';
+    voiceBtn.title = voiceAutoSpeak ? 'Автоозвучка реакции ИИ: ВКЛ' : 'Автоозвучка реакции ИИ: ВЫКЛ';
+  };
+  syncVoiceUI();
+  voiceBtn?.addEventListener('click', () => {
+    voiceAutoSpeak = !voiceAutoSpeak;
+    localStorage.setItem(VOICE_AUTO_KEY, voiceAutoSpeak ? '1' : '0');
+    if (!voiceAutoSpeak) stopSpeaking();
+    syncVoiceUI();
+  });
+}
+
+// === Speech Synthesis (TTS — ru-RU) ===
+let cachedRuVoice = null;
+let currentSpeakBtn = null;
+
+function resolveRuVoice() {
+  if (!('speechSynthesis' in window)) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  if (!voices.length) return cachedRuVoice;
+  const ruVoices = voices.filter(v => (v.lang || '').toLowerCase().startsWith('ru'));
+  cachedRuVoice =
+    ruVoices.find(v => /google|yandex|milena|dmitry|svetlana|irina/i.test(v.name)) ||
+    ruVoices[0] ||
+    null;
+  return cachedRuVoice;
+}
+
+if ('speechSynthesis' in window) {
+  resolveRuVoice();
+  window.speechSynthesis.onvoiceschanged = resolveRuVoice;
+}
+
+function stopSpeaking() {
+  if ('speechSynthesis' in window) {
+    window.speechSynthesis.cancel();
+  }
+  if (currentSpeakBtn) {
+    currentSpeakBtn.textContent = '🔊 Озвучить';
+    currentSpeakBtn = null;
+  }
+}
+
+function cleanTextForSpeech(text = '') {
+  return String(text)
+    .replace(/[#*_`~]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function speakText(text, btn = null) {
+  if (!('speechSynthesis' in window)) return;
+  const wasSame = btn && currentSpeakBtn === btn;
+  stopSpeaking();
+  if (wasSame) return;
+
+  const clean = cleanTextForSpeech(text);
+  if (!clean) return;
+
+  const utter = new SpeechSynthesisUtterance(clean);
+  utter.lang = 'ru-RU';
+  const voice = resolveRuVoice();
+  if (voice) utter.voice = voice;
+  utter.rate = currentPersona === 'roast' ? 1.12 : 1.03;
+  utter.pitch = currentPersona === 'roast' ? 0.92 : 1.0;
+
+  if (btn) {
+    currentSpeakBtn = btn;
+    btn.textContent = '⏹️ Стоп';
+  }
+  utter.onend = () => {
+    if (btn && currentSpeakBtn === btn) {
+      btn.textContent = '🔊 Озвучить';
+      currentSpeakBtn = null;
+    }
+  };
+  utter.onerror = () => {
+    if (btn && currentSpeakBtn === btn) {
+      btn.textContent = '🔊 Озвучить';
+      currentSpeakBtn = null;
+    }
+  };
+
+  window.speechSynthesis.speak(utter);
 }
 
 // === App State ===
@@ -189,12 +298,21 @@ function gradeLetter(score100) {
 }
 
 function switchTab(tabName) {
+  stopSpeaking();
   document.querySelectorAll('.nav-btn').forEach(b => {
     b.classList.toggle('active', b.dataset.tab === tabName);
   });
   document.querySelectorAll('.tab-panel').forEach(p => {
     p.classList.toggle('active', p.id === `panel-${tabName}`);
   });
+  if (tabName === 'questions' && !questionsRendered) {
+    questionsRendered = true;
+    renderQuestionsTab();
+  }
+  if (tabName === 'problems' && !problemsRendered) {
+    problemsRendered = true;
+    renderProblemsTab();
+  }
   window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
@@ -206,6 +324,8 @@ function toggleVoiceInput(btn, textarea) {
     alert('Голосовой ввод поддерживается в Chrome, Edge и Safari. Ты можешь напечатать ответ вручную.');
     return;
   }
+
+  stopSpeaking();
 
   if (activeRecognition) {
     const wasSame = activeMicBtn === btn;
@@ -321,15 +441,23 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Escape') closeZoom();
 });
 
-// === Render Feedback + Scheme + Follow-up ===
+// === Render Feedback + Spoken Reaction + Scheme + Follow-up ===
 function renderFeedbackHTML(result, { questionId = null, slotKey, contextTitle, contextText }) {
   const pct = (result.score / result.maxScore) * 100;
   const tone = pct >= 75 ? 'good' : pct >= 55 ? 'mid' : 'low';
+  const isRoast = currentPersona === 'roast';
 
   const listBlock = (cls, title, items) =>
     items && items.length
       ? `<div class="fb-block ${cls}"><h4>${title}</h4><ul>${items.map(i => `<li>${formatInline(i)}</li>`).join('')}</ul></div>`
       : '';
+
+  const spokenHtml = result.spokenReaction
+    ? `<div class="spoken-reaction-bar ${isRoast ? 'roast' : ''}">
+        <div class="spoken-reaction-text">${isRoast ? '🔥' : '🎓'} ${escapeHtml(result.spokenReaction)}</div>
+        <button type="button" class="btn btn-secondary btn-sm" data-speak-reaction>🔊 Озвучить</button>
+      </div>`
+    : '';
 
   const schemeHtml = questionId
     ? `<div class="scheme-container">
@@ -347,6 +475,8 @@ function renderFeedbackHTML(result, { questionId = null, slotKey, contextTitle, 
         <span class="feedback-score-num">${result.score} / ${result.maxScore} баллов</span>
         <span class="feedback-verdict">${escapeHtml(result.verdict || '')}</span>
       </div>
+
+      ${spokenHtml}
 
       <div class="feedback-grid">
         ${listBlock('good', '✅ Что верно', result.correctPoints)}
@@ -372,7 +502,15 @@ function renderFeedbackHTML(result, { questionId = null, slotKey, contextTitle, 
   `;
 }
 
-function attachFollowupHandler(container) {
+function wireFeedbackInteractions(container, spokenReaction) {
+  const speakBtn = container.querySelector('[data-speak-reaction]');
+  if (speakBtn && spokenReaction) {
+    speakBtn.addEventListener('click', () => speakText(spokenReaction, speakBtn));
+    if (voiceAutoSpeak) {
+      speakText(spokenReaction, speakBtn);
+    }
+  }
+
   const box = container.querySelector('.followup-box');
   if (!box) return;
   const form = box.querySelector('.followup-form');
@@ -400,7 +538,8 @@ function attachFollowupHandler(container) {
         contextTitle: box.dataset.contextTitle,
         contextText: box.dataset.contextText,
         studentQuestion: q,
-        history
+        history,
+        persona: currentPersona
       });
       botDiv.innerHTML = `<div class="rich-content">${renderRichText(data.answer)}</div>`;
       history.push({ role: 'user', content: q }, { role: 'assistant', content: data.answer });
@@ -412,6 +551,7 @@ function attachFollowupHandler(container) {
 
 // === TAB 1: EXAM SIMULATOR ===
 function drawNewTicket() {
+  stopSpeaking();
   ticketCount += 1;
   const q1 = pickRandom(ORAL_QUESTIONS);
   const q2 = pickRandom(ORAL_QUESTIONS, new Set([q1.id]));
@@ -515,6 +655,9 @@ function createOralCard(slotKey, indexLabel, q) {
       textarea.focus();
       return;
     }
+    if (activeRecognition) {
+      activeRecognition.stop();
+    }
     submitBtn.disabled = true;
     submitBtn.textContent = 'Проверяю и готовлю разбор...';
     try {
@@ -522,7 +665,8 @@ function createOralCard(slotKey, indexLabel, q) {
         question: q.title,
         keyPoints: q.keyPoints,
         boardTip: q.boardTip,
-        studentAnswer: answer
+        studentAnswer: answer,
+        persona: currentPersona
       });
       currentTicket.scores[slotKey] = data.score;
       recordAttempt({ questionId: q.id, score: data.score, maxScore: 35 });
@@ -533,7 +677,7 @@ function createOralCard(slotKey, indexLabel, q) {
         contextTitle: q.title,
         contextText: q.keyPoints.join(' ')
       });
-      attachFollowupHandler(resultSlot);
+      wireFeedbackInteractions(resultSlot, data.spokenReaction);
     } catch (err) {
       resultSlot.innerHTML = `<div class="examiner-tip" style="border-left-color:var(--crimson)">Ошибка проверки: ${escapeHtml(err.message)}</div>`;
     } finally {
@@ -551,7 +695,7 @@ function createProblemCard(prob, { isExam = true } = {}) {
   const tagClass = prob.source.includes('вариация') ? 'tag-variant' : 'tag-problem';
   const imgHtml = prob.image
     ? `<div class="problem-image-wrap">
-        <img src="${prob.image}" alt="${escapeHtml(prob.title)}" data-zoom-img="${prob.image}" />
+        <img src="${prob.image}" alt="${escapeHtml(prob.title)}" loading="lazy" decoding="async" data-zoom-img="${prob.image}" />
         <div class="image-hint">Нажми на картинку, чтобы открыть крупнее</div>
       </div>`
     : '';
@@ -602,6 +746,9 @@ function createProblemCard(prob, { isExam = true } = {}) {
       textarea.focus();
       return;
     }
+    if (activeRecognition) {
+      activeRecognition.stop();
+    }
     submitBtn.disabled = true;
     submitBtn.textContent = 'Проверяю решение...';
     try {
@@ -610,7 +757,8 @@ function createProblemCard(prob, { isExam = true } = {}) {
         problemText: prob.text,
         rubric: prob.rubric,
         referenceSolution: prob.solution,
-        studentAnswer: answer
+        studentAnswer: answer,
+        persona: currentPersona
       });
       recordAttempt({ problemId: prob.id, score: data.score, maxScore: 30 });
       if (isExam) {
@@ -623,7 +771,7 @@ function createProblemCard(prob, { isExam = true } = {}) {
         contextTitle: prob.title,
         contextText: `${prob.text}\nРешение: ${prob.solution}`
       });
-      attachFollowupHandler(resultSlot);
+      wireFeedbackInteractions(resultSlot, data.spokenReaction);
     } catch (err) {
       resultSlot.innerHTML = `<div class="examiner-tip" style="border-left-color:var(--crimson)">Ошибка проверки: ${escapeHtml(err.message)}</div>`;
     } finally {
@@ -659,10 +807,11 @@ function createProblemCard(prob, { isExam = true } = {}) {
 
 function renderExamStack() {
   const stack = document.getElementById('exam-stack');
-  stack.innerHTML = '';
-  stack.appendChild(createOralCard('q1', 'Устный вопрос 1', currentTicket.q1));
-  stack.appendChild(createOralCard('q2', 'Устный вопрос 2', currentTicket.q2));
-  stack.appendChild(createProblemCard(currentTicket.problem, { isExam: true }));
+  const frag = document.createDocumentFragment();
+  frag.appendChild(createOralCard('q1', 'Устный вопрос 1', currentTicket.q1));
+  frag.appendChild(createOralCard('q2', 'Устный вопрос 2', currentTicket.q2));
+  frag.appendChild(createProblemCard(currentTicket.problem, { isExam: true }));
+  stack.replaceChildren(frag);
 }
 
 document.getElementById('btn-new-ticket').addEventListener('click', drawNewTicket);
@@ -716,7 +865,7 @@ function renderQuestionsTab() {
   });
 
   const listEl = document.getElementById('questions-list');
-  listEl.innerHTML = '';
+  const frag = document.createDocumentFragment();
 
   for (const q of filtered) {
     const card = document.createElement('article');
@@ -745,7 +894,6 @@ function renderQuestionsTab() {
       <div class="practice-drawer hidden"></div>
     `;
 
-    // Deep AI Notes button
     const notesBtn = card.querySelector(`[data-deep-notes="${q.id}"]`);
     const notesBox = card.querySelector('.deep-notes-box');
     notesBtn.addEventListener('click', async () => {
@@ -780,7 +928,6 @@ function renderQuestionsTab() {
       }
     });
 
-    // Inline practice drawer
     const practiceBtn = card.querySelector(`[data-practice-q="${q.id}"]`);
     const drawer = card.querySelector('.practice-drawer');
     practiceBtn.addEventListener('click', () => {
@@ -815,7 +962,8 @@ function renderQuestionsTab() {
               question: q.title,
               keyPoints: q.keyPoints,
               boardTip: q.boardTip,
-              studentAnswer: ta.value.trim()
+              studentAnswer: ta.value.trim(),
+              persona: currentPersona
             });
             recordAttempt({ questionId: q.id, score: data.score, maxScore: 35 });
             slot.innerHTML = renderFeedbackHTML(data, {
@@ -824,7 +972,7 @@ function renderQuestionsTab() {
               contextTitle: q.title,
               contextText: q.keyPoints.join(' ')
             });
-            attachFollowupHandler(slot);
+            wireFeedbackInteractions(slot, data.spokenReaction);
           } catch (err) {
             slot.innerHTML = `<div class="examiner-tip">${escapeHtml(err.message)}</div>`;
           } finally {
@@ -835,13 +983,18 @@ function renderQuestionsTab() {
       }
     });
 
-    listEl.appendChild(card);
+    frag.appendChild(card);
   }
+  listEl.replaceChildren(frag);
 }
 
+let searchTimer = null;
 document.getElementById('question-search').addEventListener('input', e => {
   questionSearchQuery = e.target.value;
-  renderQuestionsTab();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => {
+    if (questionsRendered) renderQuestionsTab();
+  }, 150);
 });
 
 // === TAB 3: PROBLEMS BANK ===
@@ -863,11 +1016,12 @@ function renderProblemsTab() {
   });
 
   const listEl = document.getElementById('problems-list');
-  listEl.innerHTML = '';
+  const frag = document.createDocumentFragment();
   const filtered = GENETICS_PROBLEMS.filter(p => activeProblemCategory === 'Все' || p.category === activeProblemCategory);
   for (const prob of filtered) {
-    listEl.appendChild(createProblemCard(prob, { isExam: false }));
+    frag.appendChild(createProblemCard(prob, { isExam: false }));
   }
+  listEl.replaceChildren(frag);
 }
 
 // === Global Click Delegation for Zoom ===
@@ -889,10 +1043,8 @@ document.querySelectorAll('.nav-btn').forEach(btn => {
   btn.addEventListener('click', () => switchTab(btn.dataset.tab));
 });
 
-// === Init ===
-initTheme();
+// === Init (fast initial load: only active tab renders immediately) ===
+initHeaderControls();
 renderStatsUI();
 checkHealth();
 drawNewTicket();
-renderQuestionsTab();
-renderProblemsTab();
